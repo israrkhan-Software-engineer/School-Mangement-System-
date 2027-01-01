@@ -6,9 +6,11 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.schoolmanagement.sms"
     },
     "android": {
+      "package": "com.schoolmanagement.sms",
       "adaptiveIcon": {
         "backgroundColor": "#ffffff"
       }

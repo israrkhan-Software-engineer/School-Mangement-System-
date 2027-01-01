@@ -1,0 +1,38 @@
+name: Mobile release preparation
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "Build platform"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - android
+          - ios
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: cd mobile && npm ci
+      - run: cd mobile && npx expo export --platform web
+      - name: Verify release credentials are available
+        if: ${{ inputs.platform == 'android' || inputs.platform == 'ios' || inputs.platform == 'all' }}
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          test -n "$EXPO_TOKEN" || { echo "EXPO_TOKEN is not configured; no release build was started."; exit 0; }
+          cd mobile
+          npx eas-cli build --platform "${{ inputs.platform }}" --profile production --non-interactive --no-wait

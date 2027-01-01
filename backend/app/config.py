@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import SecretStr
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     smtp_password: SecretStr | None = None
     smtp_sender: str = "noreply@example.com"
     smtp_use_tls: bool = True
+    smtp_use_ssl: bool = False
     redis_url: str = "redis://localhost:6379/0"
     rate_limit_backend: str = "memory"
     storage_backend: str = "local"
@@ -30,6 +31,7 @@ class Settings(BaseSettings):
     s3_secret_key: SecretStr | None = None
     push_provider: str = "disabled"
     push_api_key: SecretStr | None = None
+    mfa_encryption_key: SecretStr | None = None
 
     model_config = SettingsConfigDict(
         env_prefix="SMS_",
@@ -37,6 +39,19 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def validate_security_settings(self):
+        if self.app_env not in {"development", "test", "production"}:
+            raise ValueError("SMS_APP_ENV must be development, test, or production")
+        if self.app_env == "production":
+            if len(self.jwt_secret.get_secret_value()) < 32:
+                raise ValueError("Production SMS_JWT_SECRET must be at least 32 characters")
+            if any(origin == "*" for origin in self.cors_origins):
+                raise ValueError("Wildcard CORS origins are not allowed in production")
+            if self.smtp_use_ssl and self.smtp_use_tls:
+                raise ValueError("Configure SMTP SSL or STARTTLS, not both")
+        return self
 
 
 @lru_cache

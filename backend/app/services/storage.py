@@ -40,8 +40,25 @@ def save_document(
     return str(path.relative_to(root)).replace("\\", "/")
 
 
+def validate_file_magic(filename: str, head: bytes) -> None:
+    suffix = Path(filename).suffix.lower()
+    signatures = {
+        ".pdf": (b"%PDF-",),
+        ".png": (b"\x89PNG\r\n\x1a\n",),
+        ".jpg": (b"\xff\xd8\xff",),
+        ".jpeg": (b"\xff\xd8\xff",),
+    }
+    if suffix in signatures and not any(head.startswith(signature) for signature in signatures[suffix]):
+        raise StorageError("File content does not match its extension")
+    if suffix in {".doc", ".docx", ".xlsx"}:
+        if not head.startswith(b"PK\x03\x04") and not head.startswith(b"\xd0\xcf\x11\xe0"):
+            raise StorageError("File content does not match its extension")
+
+
 def open_document(*, tenant_id: str, storage_key: str) -> bytes:
     if settings.storage_backend == "s3":
+        if not storage_key.startswith(f"{tenant_id}/"):
+            raise StorageError("Invalid storage key")
         return _open_s3(storage_key)
     if settings.storage_backend != "local":
         raise StorageError("S3-compatible storage adapter is not configured")

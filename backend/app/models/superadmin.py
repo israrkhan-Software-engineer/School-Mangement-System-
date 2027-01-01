@@ -1,5 +1,6 @@
 import enum
 import uuid
+from decimal import Decimal
 from datetime import date
 
 from sqlalchemy import Date, Enum, ForeignKey, Integer, JSON, Numeric, String, Text, Uuid
@@ -23,7 +24,7 @@ class SubscriptionPlan(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     billing_period: Mapped[str] = mapped_column(String(20), nullable=False)
-    price: Mapped[float] = mapped_column(Numeric(14, 2), default=0, nullable=False)
+    price: Mapped[Decimal] = mapped_column(Numeric(14, 2, asdecimal=True), default=0, nullable=False)
     currency: Mapped[str] = mapped_column(String(3), default="PKR", nullable=False)
     user_limit: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     storage_limit_mb: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

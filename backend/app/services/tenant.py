@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.models.audit import AuditEvent
 from app.models.platform import PlatformUser
+from app.models.school_identity import SchoolSession
 from app.models.tenant import (
     Tenant,
     TenantApplication,
@@ -222,6 +223,16 @@ def transition_tenant(
     else:
         tenant.archived_reason = reason
 
+    if target_status != TenantStatus.ACTIVE:
+        now = datetime.now(timezone.utc)
+        for session in db.scalars(
+            select(SchoolSession).where(
+                SchoolSession.tenant_id == tenant.id,
+                SchoolSession.revoked_at.is_(None),
+            )
+        ).all():
+            session.revoked_at = now
+
     _audit(
         db,
         actor=actor,
@@ -232,6 +243,11 @@ def transition_tenant(
         metadata={"reason": reason},
     )
     db.commit()
+    try:
+        from app.cache import delete_cached
+        delete_cached("superadmin:dashboard")
+    except Exception:
+        pass
     db.refresh(tenant)
     return tenant
 

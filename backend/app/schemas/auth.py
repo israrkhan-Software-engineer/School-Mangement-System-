@@ -24,6 +24,10 @@ class MFAVerifyRequest(BaseModel):
     totp_code: str = Field(min_length=6, max_length=6)
 
 
+class MFASetupRequest(BaseModel):
+    password: str = Field(min_length=8)
+
+
 class PlatformSessionRead(BaseModel):
     id: UUID
     expires_at: datetime

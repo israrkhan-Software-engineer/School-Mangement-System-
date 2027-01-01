@@ -178,6 +178,20 @@ export default function OperationsWorkspace({
           if (!cancelled) setErrors((current) => [...current, `${key}: ${caught instanceof Error ? caught.message : "Could not load."}`]);
         }
       }));
+      if (module === "inventory" && permissions.some((permission) =>
+        permission === "inventory.purchase_requests.manage" ||
+        permission === "inventory.purchase_requests.approve"
+      )) {
+        try {
+          const purchases = await request("/api/v1/support/inventory/purchase-requests");
+          if (!cancelled && Array.isArray(purchases)) setLocalPurchases(purchases as Row[]);
+        } catch (caught) {
+          if (!cancelled) setErrors((current) => [
+            ...current,
+            `purchases: ${caught instanceof Error ? caught.message : "Could not load."}`,
+          ]);
+        }
+      }
       if (!cancelled) setLoading(false);
     }
     void load();

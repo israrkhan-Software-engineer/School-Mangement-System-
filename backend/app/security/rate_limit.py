@@ -54,9 +54,10 @@ class RedisRateLimiter:
                 detail="Distributed rate limiting is unavailable",
             )
         redis_key = f"sms:rate-limit:{key}"
-        count = self._client.incr(redis_key)
-        if count == 1:
-            self._client.expire(redis_key, self.window_seconds)
+        pipeline = self._client.pipeline(transaction=True)
+        pipeline.incr(redis_key)
+        pipeline.expire(redis_key, self.window_seconds)
+        count, _ = pipeline.execute()
         if count > self.limit:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -79,11 +80,11 @@ login_limiter = create_limiter(limit=10, window_seconds=60)
 reset_limiter = create_limiter(limit=5, window_seconds=300)
 school_login_limiter = create_limiter(limit=10, window_seconds=60)
 school_reset_limiter = create_limiter(limit=5, window_seconds=300)
+registration_limiter = create_limiter(limit=20, window_seconds=300)
 
 
 def client_key(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",", 1)[0].strip()
+    # Trust only the direct peer. X-Forwarded-For is client-controlled unless
+    # the proxy overwrites it and is represented by an explicit trusted proxy.
     return request.client.host if request.client else "unknown"
 

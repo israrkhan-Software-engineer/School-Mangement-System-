@@ -118,7 +118,11 @@ def test_mfa_setup_and_login(
     client: TestClient, admin_token: str, super_admin
 ):
     headers = _headers(admin_token)
-    setup = client.post("/api/v1/platform/auth/mfa/setup", headers=headers)
+    setup = client.post(
+        "/api/v1/platform/auth/mfa/setup",
+        headers=headers,
+        json={"password": "StrongPassword1"},
+    )
     assert setup.status_code == 200
     secret = setup.json()["secret"]
 

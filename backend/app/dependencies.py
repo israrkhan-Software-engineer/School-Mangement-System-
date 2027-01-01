@@ -10,6 +10,7 @@ from app.database import get_db, set_platform_context, set_tenant_context
 from app.models.auth import PlatformSession
 from app.models.platform import PlatformUser, PlatformUserRole, PlatformUserStatus
 from app.models.school_identity import SchoolSession, SchoolUser, SchoolUserStatus
+from app.models.tenant import Tenant, TenantStatus
 from app.models.support_access import SupportAccessGrant
 from app.services.school_identity import has_permission
 from app.security.tokens import decode_school_access_token
@@ -24,6 +25,13 @@ def get_current_platform_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> PlatformUser:
+    if credentials is None:
+        cookie_token = request.cookies.get("sms_platform_token")
+        if cookie_token:
+            credentials = HTTPAuthorizationCredentials(
+                scheme="Bearer",
+                credentials=cookie_token,
+            )
     if credentials is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -125,6 +133,12 @@ def get_current_school_user(
         ) from exc
 
     set_tenant_context(db, tenant_id)
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None or tenant.status != TenantStatus.ACTIVE:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Tenant is unavailable",
+        )
     session = db.get(SchoolSession, session_id)
     expires_at = session.expires_at if session else None
     if expires_at is not None and expires_at.tzinfo is None:
@@ -138,6 +152,13 @@ def get_current_school_user(
         or session.revoked_at is not None
         or expires_at <= datetime.now(timezone.utc)
     ):
+        if credentials is None:
+            cookie_token = request.cookies.get("sms_school_token")
+            if cookie_token:
+                credentials = HTTPAuthorizationCredentials(
+                    scheme="Bearer",
+                    credentials=cookie_token,
+                )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="School session is unavailable",
@@ -160,11 +181,12 @@ def require_permission(permission_code: str):
         context: tuple[SchoolUser, UUID, UUID] = Depends(get_current_school_user),
         db: Session = Depends(get_db),
     ) -> tuple[SchoolUser, UUID, UUID]:
-        _, tenant_id, role_id = context
+        user, tenant_id, role_id = context
         if not has_permission(
             db,
             tenant_id=tenant_id,
             role_id=role_id,
+            user_id=user.id,
             permission_code=permission_code,
         ):
             raise HTTPException(

@@ -42,6 +42,7 @@ The roadmap was approved for implementation. Backend modules have been added acr
 | Phase 7 | Complete | Employee lifecycle, contracts/documents, departments/designations, leave, staff attendance, payroll, payslips, and HR reports implemented |
 | Phase 8 | Complete | Transport, library, and inventory supporting modules implemented |
 | Phase 9 | Complete | Health/readiness, request IDs, Redis/Celery, notification outbox, push devices, private document upload, async jobs, backup/runbook, Next.js, Expo, and Electron implemented |
+| Web UI/UX | In progress | Shared role-aware navigation and initial responsive/mobile accessibility improvements implemented; portal-wide visual QA and workflow refinement remain |
 
 ## Remaining Tasks
 
@@ -53,6 +54,7 @@ The roadmap was approved for implementation. Backend modules have been added acr
 - Publish signed Android/iOS releases under approved app-store accounts.
 - Execute a production PostgreSQL backup/restore demonstration.
 - Complete stakeholder security and acceptance review.
+- Complete responsive visual QA and portal-specific UI/UX refinement across school-user and Super Admin workflows.
 
 ## Important Decisions and Constraints
 
@@ -304,4 +306,121 @@ The roadmap was approved for implementation. Backend modules have been added acr
 - [x] Expo web export passed.
 - [x] Docker API/worker images built.
 - [x] Docker Compose configuration validated.
+
+## Completed Web UI/UX Foundation Slice
+
+- [x] Reviewed the SRS portal definitions, role-specific capabilities, supporting-module placement, and key user workflows.
+- [x] Preserved permission-derived school-user navigation and added a touch-friendly mobile navigation drawer with Escape/backdrop dismissal and scroll locking.
+- [x] Improved small-screen dashboard spacing and create-record dialog scrolling, labeling, and action sizing.
+- [x] Added shared mobile input sizing, visible keyboard focus styling, and reduced-motion support.
+- [ ] Continue portal-specific UI refinement and responsive verification; this foundation slice does not represent completion of all web UI/UX requirements.
+
+## Completed Python Module Naming Cleanup
+
+- [x] Renamed phase-based API, model, schema, service, migration, and test modules to meaningful domain names.
+- [x] Updated router registration, imports, and test references consistently.
+- [x] Removed remaining phase-era module, exception, and route-tag names.
+- [x] Final backend test verification passed after the naming cleanup.
+
+## Completed Phase 1 Critical Security and Integrity Fixes
+
+- [x] Added PostgreSQL runtime-role and FORCE-RLS hardening migration 0019.
+- [x] Removed the `OR tenant_id IS NULL` bypass from migration 0017 and added explicit DDL for operations tables.
+- [x] Added session and SQLAlchemy RLS context handling for tenant and platform contexts.
+- [x] Suspended and archived tenants now revoke all active school sessions and protected API access verifies tenant status.
+- [x] Added closed-period validation and row-locking for payment/refund/expense financial postings.
+- [x] Added partial PostgreSQL and SQLite active-enrollment uniqueness protection.
+- [x] Removed duplicate portal/supporting ORM `LibraryLoan` and `StudentTransportAssignment` models and corrected shared imports.
+- [x] Corrected published-result year/term foreign-key matching and connected fee/progress models to their workflows.
+- [x] Added real Celery task dispatch and SMTP/legacy-FCM implementations using existing configuration.
+- [x] Full backend suite passes: 26 tests.
+
+## Phase 1 Remaining Limitations
+
+- Migration 0017 now uses explicit DDL; migrations 0009-0016 still contain live ORM metadata creation and require the remaining explicit-DDL cleanup.
+- PostgreSQL-backed RLS/concurrency verification, FCM delivery, and SMTP delivery require deployment credentials and a PostgreSQL/Celery environment.
+- Import/export jobs now dispatch real tasks and track statuses, but module-specific extraction/transformation remains pending.
+
+## Completed Phase 2 High-Priority Fixes
+
+- [x] Removed spoofable forwarded-IP rate-limit keys and made Redis counters atomic.
+- [x] Added encrypted MFA secret support, re-authenticated setup, replay protection fields, and replay checks.
+- [x] Added platform and school staff session revocation on account status changes.
+- [x] Masked sensitive Super Admin setting values in API responses.
+- [x] Added tenant S3 prefix validation, upload streaming limits, and file magic-byte validation.
+- [x] Updated Docker base/runtime hardening, removed database/Redis host exposure, and added shared storage volumes.
+- [x] Normalized audit metadata for JSON-safe PATCH updates.
+- [x] Fixed partial refund/payment state handling and added database-side financial aggregation.
+- [x] Added tenant user-limit checks and purchase-request list/loading APIs.
+- [x] Fixed leave overlap/balance checks, payroll unpaid-leave deductions, exam weightage/window/recheck rules, and purchase lifecycle transitions.
+- [x] Fixed frontend teacher attendance handler scoping and dialog accessibility.
+- [x] Full backend suite passes: 26 tests; frontend TypeScript check passes.
+
+## Phase 2 Remaining Limitations
+
+- PostgreSQL-backed RLS/concurrency, Redis, TLS, SMTP, FCM, and Celery verification require deployment infrastructure and credentials.
+- Comprehensive pagination and Super Admin query optimization remain pending across unbounded list endpoints.
+- Cumulative tenant storage usage and database-side S3 quota accounting require persistent usage metrics.
+- Unsafe historical and financial cascade cleanup requires database-specific migration review.
+- Module-specific import/export transformation remains pending.
+
+## Completed Phase 3 Medium-Priority Fixes
+
+- [x] Disabled API docs/OpenAPI in production and added security headers including CSP and frame protections.
+- [x] Added public tenant-registration rate limiting.
+- [x] Added HttpOnly SameSite cookies for platform/school authentication with bearer compatibility retained.
+- [x] Added MFA and school-login reset support for SSL/TLS configuration.
+- [x] Hardened Electron navigation, isolation, sandbox, and insecure-content guards.
+- [x] Added cross-tenant notification recipient and library borrower validation.
+- [x] Added school RBAC and platform status audit events.
+- [x] Added production-mode maker-checker validation for financial approvals.
+- [x] Added migration `0021` for database indexes and monetary/date/leave CHECK constraints.
+- [x] Improved frontend lint script and attendance dialog accessibility/safe-area handling.
+- [x] Full backend suite passes: 26 tests; frontend type check and Electron syntax checks pass.
+
+## Phase 3 Remaining Limitations
+
+- Full Super Admin and every school RBAC mutation require a complete audit-response review.
+- PostgreSQL constraint migration and HttpOnly cookie deployment require live-environment verification.
+- Cross-browser CSP/CSP header tuning and Electron signed-package validation remain pending.
+- Dependency lockfile and PostgreSQL CI coverage can be expanded further.
+
+## Completed Phase 5 Long-Term Improvements
+
+- [x] Exported the FastAPI OpenAPI specification to `backend/openapi.json`.
+- [x] Added aligned shared TypeScript API client contracts for web and React Native.
+- [x] Added Redis caching helpers and low-risk Super Admin dashboard caching.
+- [x] Added PgBouncer, health checks, restart policies and worker/shared-storage foundations to Docker Compose.
+- [x] Added CI workflows for backend/frontend tests, CodeQL SAST, dependency/SCA scanning and baseline DAST.
+- [x] Added Expo/EAS build profiles and Android/iOS release preparation scripts/workflows.
+- [x] Added deployment and acceptance documentation.
+- [x] Backend suite passes: 26 tests; web and mobile TypeScript checks pass.
+
+## Phase 5 Remaining and External Tasks
+
+- Managed PostgreSQL, Redis HA, multi-node API replicas and load balancing require infrastructure.
+- PgBouncer credentials/pooling behavior require PostgreSQL-backed deployment verification.
+- SAST/SCA/DAST findings require review and remediation; baseline DAST is non-blocking.
+- Expo signing, store accounts, Android/iOS credentials and publication require owner approval.
+- Live SMTP, FCM, S3, payment, backup/restore and recovery targets remain external/acceptance tasks.
+- Full SRS acceptance, browser/mobile compatibility evidence and performance benchmarks remain unresolved.
+
+## Completed Phase 4 Low-Priority Fixes
+
+- [x] Added delegated-RBAC permission and role assignment escalation prevention.
+- [x] Strengthened permission checks against the authenticated user, tenant, and active role.
+- [x] Added Pydantic validation for application environment, JWT strength, CORS, SMTP SSL/TLS, and logo URLs.
+- [x] Restricted CORS methods and headers to application-required values.
+- [x] Added Argon2 invalid-hash handling and password-hash rehash detection during authentication.
+- [x] Added nullable-safe attendance session uniqueness indexes and migration `0022`.
+- [x] Converted ORM monetary annotations to `Decimal` with decimal-aware SQLAlchemy `Numeric` fields.
+- [x] Cleaned duplicate ORM/model imports in the Alembic environment.
+- [x] Full backend suite passes: 26 tests; frontend type check passes.
+
+## Phase 4 Remaining Limitations
+
+- PostgreSQL migration `0022` and production Pydantic settings require live-environment verification.
+- RBAC delegation is enforced for permission and role assignment; broader policy review remains.
+- Argon2 rehash commits require PostgreSQL-backed session verification.
+- Decimal type behavior should be verified in PostgreSQL numeric result serialization.
 

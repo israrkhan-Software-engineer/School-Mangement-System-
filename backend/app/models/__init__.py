@@ -26,22 +26,20 @@ from app.models.school_academic import (
     TeacherAssignment,
     TimetableEntry,
 )
-from app.models.phase3_portals import (
+from app.models.portals import (
     Assignment,
     AssignmentSubmission,
     AttendanceCorrection,
     AttendanceRecord,
     AttendanceSession,
     LearningResource,
-    LibraryLoan,
     MarksEntry,
     PublishedResult,
     StudentProfileChangeRequest,
     StudentProgressSummary,
     StudentFeeStatus,
-    StudentTransportAssignment,
 )
-from app.models.phase4_admission import (
+from app.models.admissions import (
     AdmissionApplication,
     AdmissionAssessment,
     AdmissionDecision,
@@ -50,7 +48,7 @@ from app.models.phase4_admission import (
     AdmissionEnquiry,
     AdmissionOffer,
 )
-from app.models.phase5_finance import (
+from app.models.finance import (
     Concession,
     Expense,
     FeeHead,
@@ -65,7 +63,7 @@ from app.models.phase5_finance import (
     Refund,
     StudentFeeAssignment,
 )
-from app.models.phase6_examination import (
+from app.models.examinations import (
     ExamMarks,
     ExamRecheckRequest,
     ExamResult,
@@ -75,7 +73,7 @@ from app.models.phase6_examination import (
     GradingRule,
     ReportCard,
 )
-from app.models.phase7_hr import (
+from app.models.human_resources import (
     EmploymentContract,
     EmploymentDocument,
     HRDepartment,
@@ -88,7 +86,7 @@ from app.models.phase7_hr import (
     SalaryComponent,
     StaffAttendanceRecord,
 )
-from app.models.phase9_operations import (
+from app.models.operations import (
     AsyncJob,
     NotificationOutbox,
     PushDevice,
@@ -98,7 +96,7 @@ from app.models.superadmin import (
     SubscriptionPlan,
     TenantSubscription,
 )
-from app.models.phase8_supporting import (
+from app.models.supporting_services import (
     InventoryAsset,
     InventoryItem,
     InventoryLocation,
@@ -141,10 +139,8 @@ __all__ = [
     "InventoryMovement",
     "LibraryBook",
     "LibraryCopy",
-    "LibraryLoan",
     "LibraryReservation",
     "PurchaseRequest",
-    "StudentTransportAssignment",
     "TransportDriver",
     "TransportRoute",
     "TransportStop",

@@ -108,12 +108,6 @@ export default function HomePage() {
           </nav>
 
           <div className="flex shrink-0 items-center gap-2">
-            <a
-              href="#contact"
-              className="hidden h-9 items-center rounded-lg border border-slate-200 bg-white px-3 text-[11px] font-semibold text-slate-700 shadow-sm transition hover:border-brand-200 hover:text-brand-700 sm:inline-flex"
-            >
-              Request a demo
-            </a>
             <Link
               href="/login"
               className="inline-flex h-9 items-center rounded-lg bg-slate-950 px-3.5 text-[11px] font-semibold text-white shadow-sm transition hover:bg-brand-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-2"

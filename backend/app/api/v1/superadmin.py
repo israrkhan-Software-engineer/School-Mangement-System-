@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.dependencies import require_super_admin
 from app.models.audit import AuditEvent
-from app.models.auth import PlatformLoginHistory
+from app.models.auth import PlatformLoginHistory, PlatformSession
 from app.models.platform import PlatformUser, PlatformUserRole, PlatformUserStatus
 from app.models.school_identity import SchoolUser
 from app.models.superadmin import (
@@ -27,6 +27,8 @@ from app.schemas.superadmin import (
     TenantSubscriptionCreate,
 )
 from app.security.passwords import hash_password
+from app.services.audit import record_audit_event
+from app.cache import get_cached, set_cached
 
 
 router = APIRouter(prefix="/platform", tags=["superadmin"])
@@ -37,6 +39,9 @@ def dashboard(
     db: Session = Depends(get_db),
     _: PlatformUser = Depends(require_super_admin),
 ):
+    cached = get_cached("superadmin:dashboard")
+    if cached is not None:
+        return cached
     tenant_count = db.scalar(select(func.count()).select_from(Tenant)) or 0
     application_count = db.scalar(
         select(func.count()).select_from(TenantApplication)
@@ -58,7 +63,7 @@ def dashboard(
     suspended_tenants = db.scalar(
         select(func.count()).select_from(Tenant).where(Tenant.status == "suspended")
     ) or 0
-    return {
+    result = {
         "tenant_count": tenant_count,
         "active_tenant_count": active_tenants,
         "suspended_tenant_count": suspended_tenants,
@@ -67,6 +72,8 @@ def dashboard(
         "platform_user_count": platform_user_count,
         "active_support_access_count": active_support,
     }
+    set_cached("superadmin:dashboard", result, ttl_seconds=30)
+    return result
 
 
 @router.get("/usage")
@@ -163,7 +170,17 @@ def list_settings(
     db: Session = Depends(get_db),
     _: PlatformUser = Depends(require_super_admin),
 ):
-    return db.scalars(select(PlatformSetting).order_by(PlatformSetting.key)).all()
+    settings = db.scalars(select(PlatformSetting).order_by(PlatformSetting.key)).all()
+    return [
+        {
+            "id": str(setting.id),
+            "key": setting.key,
+            "value": "********" if setting.is_sensitive else setting.value,
+            "description": setting.description,
+            "is_sensitive": setting.is_sensitive,
+        }
+        for setting in settings
+    ]
 
 
 @router.put("/settings/{key}")
@@ -183,7 +200,13 @@ def write_setting(
     setting.description = payload.description
     db.commit()
     db.refresh(setting)
-    return setting
+    return {
+        "id": str(setting.id),
+        "key": setting.key,
+        "value": "********" if setting.is_sensitive else setting.value,
+        "description": setting.description,
+        "is_sensitive": setting.is_sensitive,
+    }
 
 
 @router.get("/subscription-plans")
@@ -249,6 +272,7 @@ def write_subscription(
     db: Session = Depends(get_db),
     _: PlatformUser = Depends(require_super_admin),
 ):
+    from app.cache import delete_cached
     tenant = db.get(Tenant, tenant_id)
     if tenant is None:
         raise HTTPException(status_code=404, detail="Tenant not found")
@@ -271,6 +295,7 @@ def write_subscription(
     subscription.current_period_end = payload.current_period_end
     subscription.grace_period_ends_at = payload.grace_period_ends_at
     db.commit()
+    delete_cached("superadmin:dashboard")
     db.refresh(subscription)
     return subscription
 
@@ -335,12 +360,22 @@ def update_platform_user_status(
     user_id: UUID,
     payload: PlatformUserStatusWrite,
     db: Session = Depends(get_db),
-    _: PlatformUser = Depends(require_super_admin),
+    actor: PlatformUser = Depends(require_super_admin),
 ):
     user = db.get(PlatformUser, user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="Platform user not found")
     user.status = PlatformUserStatus(payload.status)
+    if user.status != PlatformUserStatus.ACTIVE:
+        for session in db.scalars(
+            select(PlatformSession).where(
+                PlatformSession.user_id == user.id,
+                PlatformSession.revoked_at.is_(None),
+            )
+        ).all():
+            session.revoked_at = datetime.now(timezone.utc)
+    db.commit()
+    record_audit_event(db, actor_id=actor.id, actor_type="platform_user", tenant_id=None, action="platform_user.status_changed", target_type="platform_user", target_id=user.id, metadata={"status": payload.status})
     db.commit()
     db.refresh(user)
     return {

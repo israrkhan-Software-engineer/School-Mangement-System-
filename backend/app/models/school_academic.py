@@ -15,6 +15,7 @@ from sqlalchemy import (
     Time,
     UniqueConstraint,
     Uuid,
+    Index,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -223,6 +224,15 @@ class StudentEnrollment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         default=RecordStatus.ACTIVE, nullable=False
     )
     __table_args__ = (
+        Index(
+            "uq_active_student_enrollment",
+            "tenant_id",
+            "student_id",
+            "academic_year_id",
+            unique=True,
+            postgresql_where=(status == RecordStatus.ACTIVE),
+            sqlite_where=(status == RecordStatus.ACTIVE),
+        ),
         UniqueConstraint(
             "tenant_id", "id", name="uq_student_enrollments_tenant_id"
         ),

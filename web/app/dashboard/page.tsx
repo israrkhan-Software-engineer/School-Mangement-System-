@@ -1,7 +1,8 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui/button";
 import ModuleWorkspace, {
   isManagedModule,
   moduleNavigation,
@@ -181,6 +182,8 @@ function Icon({ name }: { name: string }) {
     logout: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4 M16 17l5-5-5-5 M21 12H9",
     plus: "M12 5v14 M5 12h14",
     search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.35-4.35",
+    menu: "M4 6h16M4 12h16M4 18h16",
+    close: "M18 6 6 18M6 6l12 12",
   };
   return (
     <svg
@@ -210,6 +213,56 @@ export default function DashboardPage() {
   const [createKind, setCreateKind] = useState<CreateKind | null>(null);
   const [createError, setCreateError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [attendanceAssignment, setAttendanceAssignment] = useState<Row | null>(null);
+  const [attendanceRoster, setAttendanceRoster] = useState<Row[]>([]);
+  const [attendanceStatus, setAttendanceStatus] = useState<Record<string, string>>({});
+  const [attendanceSessionId, setAttendanceSessionId] = useState("");
+  const [attendanceError, setAttendanceError] = useState("");
+  const [attendanceLoading, setAttendanceLoading] = useState(false);
+  const [attendanceSaving, setAttendanceSaving] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileCloseButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileNavigationRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    mobileCloseButtonRef.current?.focus();
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileNavOpen(false);
+      if (event.key === "Tab") {
+        const buttons = mobileNavigationRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
+        if (!buttons?.length) {
+          event.preventDefault();
+          return;
+        }
+        const firstButton = buttons[0];
+        const lastButton = buttons[buttons.length - 1];
+        if (event.shiftKey && document.activeElement === firstButton) {
+          event.preventDefault();
+          lastButton.focus();
+        } else if (!event.shiftKey && document.activeElement === lastButton) {
+          event.preventDefault();
+          firstButton.focus();
+        }
+      }
+    };
+    const closeOnDesktop = () => {
+      if (window.matchMedia("(min-width: 1024px)").matches) setMobileNavOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    window.addEventListener("resize", closeOnDesktop);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", closeOnEscape);
+      window.removeEventListener("resize", closeOnDesktop);
+      mobileMenuButtonRef.current?.focus();
+    };
+  }, [mobileNavOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -452,6 +505,114 @@ export default function DashboardPage() {
     }
   }
 
+  async function openAttendance(assignment: Row) {
+    const token = sessionStorage.getItem("sms_token");
+    if (!token) {
+      router.replace("/login");
+      return;
+    }
+    const query = new URLSearchParams({
+      academic_year_id: String(assignment.academic_year_id || ""),
+      class_id: String(assignment.class_id || ""),
+      section_id: String(assignment.section_id || ""),
+      subject_id: String(assignment.subject_id || ""),
+    });
+    setAttendanceAssignment(assignment);
+    setAttendanceRoster([]);
+    setAttendanceStatus({});
+    setAttendanceSessionId("");
+    setAttendanceError("");
+    setAttendanceLoading(true);
+    try {
+      const response = await fetch(`${apiUrl}/api/v1/teacher/roster?${query}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const body: unknown = await response.json().catch(() => null);
+      if (response.status === 401) {
+        sessionStorage.removeItem("sms_token");
+        router.replace("/login");
+      }
+      if (!response.ok) throw new Error(errorText(body));
+      const students = asRows(body);
+      setAttendanceRoster(students);
+      setAttendanceStatus(
+        Object.fromEntries(students.map((student) => [String(student.id), "present"])),
+      );
+    } catch (caught) {
+      setAttendanceError(caught instanceof Error ? caught.message : "Could not load the class roster.");
+    } finally {
+      setAttendanceLoading(false);
+    }
+  }
+
+  async function saveAttendance() {
+    if (!attendanceAssignment) return;
+    const token = sessionStorage.getItem("sms_token");
+    if (!token) {
+      router.replace("/login");
+      return;
+    }
+    setAttendanceSaving(true);
+    setAttendanceError("");
+    try {
+      let sessionId = attendanceSessionId;
+      if (!sessionId) {
+        const sessionResponse = await fetch(`${apiUrl}/api/v1/teacher/attendance/sessions`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            academic_year_id: attendanceAssignment.academic_year_id,
+            class_id: attendanceAssignment.class_id,
+            section_id: attendanceAssignment.section_id,
+            subject_id: attendanceAssignment.subject_id,
+            session_date: new Date().toISOString().slice(0, 10),
+          }),
+        });
+        const sessionBody: unknown = await sessionResponse.json().catch(() => null);
+        if (sessionResponse.status === 401) {
+          sessionStorage.removeItem("sms_token");
+          router.replace("/login");
+        }
+        if (!sessionResponse.ok) throw new Error(errorText(sessionBody));
+        sessionId = String(asObject(sessionBody).id || "");
+        if (!sessionId) throw new Error("Attendance session was created without an ID.");
+        setAttendanceSessionId(sessionId);
+      }
+
+      const recordsResponse = await fetch(
+        `${apiUrl}/api/v1/teacher/attendance/sessions/${sessionId}/records`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            records: attendanceRoster.map((student) => ({
+              student_id: student.id,
+              status: attendanceStatus[String(student.id)] || "present",
+            })),
+          }),
+        },
+      );
+      const recordsBody: unknown = await recordsResponse.json().catch(() => null);
+      if (recordsResponse.status === 401) {
+        sessionStorage.removeItem("sms_token");
+        router.replace("/login");
+      }
+      if (!recordsResponse.ok) throw new Error(errorText(recordsBody));
+      setAttendanceAssignment(null);
+      setRefreshKey((current) => current + 1);
+    } catch (caught) {
+      setAttendanceError(caught instanceof Error ? caught.message : "Could not save attendance.");
+    } finally {
+      setAttendanceSaving(false);
+    }
+  }
+
   function signOut() {
     sessionStorage.clear();
     router.replace("/login");
@@ -460,6 +621,7 @@ export default function DashboardPage() {
   function openView(view: View) {
     setActiveView(view);
     setSearch("");
+    setMobileNavOpen(false);
   }
 
   const viewAction: Partial<Record<View, CreateKind>> = {
@@ -516,11 +678,25 @@ export default function DashboardPage() {
 
       <div className="lg:pl-[252px]">
         <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/90 backdrop-blur-xl">
-          <div className="flex h-[76px] items-center justify-between gap-4 px-5 sm:px-8">
-            <div className="min-w-0">
-              <p className="truncate text-sm font-bold text-slate-900 lg:hidden">{home?.school_name || "School Portal"}</p>
-              <p className="hidden text-sm font-semibold text-slate-700 lg:block">{copy?.title || "Overview"}</p>
-              <p className="mt-0.5 hidden text-xs text-slate-400 sm:block">{home?.role_name || "School account"} workspace</p>
+          <div className="flex h-[68px] items-center justify-between gap-3 px-4 sm:h-[76px] sm:px-8">
+            <div className="flex min-w-0 items-center gap-3">
+              <Button
+                type="button"
+                ref={mobileMenuButtonRef}
+                aria-label="Open navigation"
+                aria-expanded={mobileNavOpen}
+                aria-controls="school-mobile-navigation"
+                onClick={() => setMobileNavOpen(true)}
+                variant="outline"
+                className="h-11 w-11 shrink-0 p-0 text-slate-700 focus-visible:ring-2 focus-visible:ring-blue-500 lg:hidden"
+              >
+                <Icon name="menu" />
+              </Button>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold text-slate-900 lg:hidden">{home?.school_name || "School Portal"}</p>
+                <p className="hidden text-sm font-semibold text-slate-700 lg:block">{copy?.title || "Overview"}</p>
+                <p className="mt-0.5 hidden truncate text-xs text-slate-400 sm:block">{home?.role_name || "School account"} workspace</p>
+              </div>
             </div>
             <div className="flex items-center gap-2 sm:gap-4">
               <span className="hidden text-xs font-medium text-slate-500 sm:block">
@@ -547,21 +723,85 @@ export default function DashboardPage() {
               </button>
             </div>
           </div>
-          <nav className="portal-nav-scroll flex gap-1 overflow-x-auto border-t border-slate-100 px-4 py-2 lg:hidden">
-            {navigation.map((item) => (
-              <button
-                key={item.key}
-                onClick={() => openView(item.key)}
-                className={`shrink-0 rounded-lg px-3 py-2 text-xs font-semibold ${activeView === item.key ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}
-              >
-                {item.label}
-              </button>
-            ))}
-            <button onClick={signOut} className="ml-auto shrink-0 rounded-lg px-3 py-2 text-xs font-semibold text-slate-500 sm:hidden">Sign out</button>
-          </nav>
         </header>
 
-        <main className="mx-auto max-w-[1440px] px-5 py-7 sm:px-8 sm:py-9">
+        {mobileNavOpen ? (
+          <div className="fixed inset-0 z-50 lg:hidden">
+            <button
+              type="button"
+              aria-label="Close navigation"
+              className="absolute inset-0 bg-slate-950/55"
+              onClick={() => setMobileNavOpen(false)}
+            />
+            <aside
+              ref={mobileNavigationRef}
+              id="school-mobile-navigation"
+              role="dialog"
+              aria-modal="true"
+              aria-label="School portal navigation"
+              className="relative flex h-full w-[min(19rem,88vw)] flex-col bg-[#101c36] text-white shadow-2xl"
+            >
+              <div className="flex h-[68px] items-center justify-between gap-3 border-b border-white/10 px-5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500 text-xs font-extrabold tracking-wide">SMS</div>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-bold">School Portal</p>
+                    <p className="truncate text-xs text-slate-400">{home?.school_name || "Management system"}</p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  ref={mobileCloseButtonRef}
+                  aria-label="Close navigation"
+                  onClick={() => setMobileNavOpen(false)}
+                  variant="outline"
+                  className="h-11 w-11 shrink-0 border-transparent bg-transparent p-0 text-slate-300 hover:bg-white/10 hover:text-white focus-visible:ring-blue-300"
+                >
+                  <Icon name="close" />
+                </Button>
+              </div>
+              <div className="overflow-y-auto px-4 pt-6">
+                <p className="mb-3 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">Workspace</p>
+                <nav aria-label="Workspace" className="space-y-1">
+                  {navigation.map((item) => (
+                    <button
+                      type="button"
+                      key={item.key}
+                      aria-current={activeView === item.key ? "page" : undefined}
+                      onClick={() => openView(item.key)}
+                      className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-medium transition ${
+                        activeView === item.key ? "bg-blue-500 text-white shadow-lg shadow-blue-950/20" : "text-slate-300 hover:bg-white/5 hover:text-white"
+                      }`}
+                    >
+                      <Icon name={item.icon} />
+                      {item.label}
+                    </button>
+                  ))}
+                </nav>
+              </div>
+              <div className="mt-auto border-t border-white/10 p-4">
+                <div className="flex items-center gap-3 rounded-xl bg-white/[0.06] p-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-400/20 text-xs font-bold text-blue-200">{initials || "U"}</div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-semibold">{displayName}</p>
+                    <p className="truncate text-[11px] text-slate-400">{home?.role_name || "School user"}</p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  onClick={signOut}
+                  variant="outline"
+                  className="mt-3 min-h-11 w-full justify-start gap-3 border-transparent bg-transparent px-3 py-3 text-left text-sm font-semibold text-slate-300 hover:bg-white/5 hover:text-white"
+                >
+                  <Icon name="logout" />
+                  Sign out
+                </Button>
+              </div>
+            </aside>
+          </div>
+        ) : null}
+
+        <main className="mx-auto max-w-[1440px] px-4 py-5 sm:px-8 sm:py-9">
           {errors.home ? (
             <div role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{errors.home}</div>
           ) : null}
@@ -742,13 +982,20 @@ export default function DashboardPage() {
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[560px] text-left">
-                      <thead><tr className="bg-slate-50/80">{columns[activeView].map(([label]) => <th key={label} className="px-5 py-3 text-[10px] font-bold uppercase tracking-wider text-slate-500">{label}</th>)}</tr></thead>
+                      <thead><tr className="bg-slate-50/80">{columns[activeView].map(([label]) => <th key={label} className="px-5 py-3 text-[10px] font-bold uppercase tracking-wider text-slate-500">{label}</th>)}{role === "teacher" && activeView === "classes" ? <th className="px-5 py-3 text-[10px] font-bold uppercase tracking-wider text-slate-500">Actions</th> : null}</tr></thead>
                       <tbody className="divide-y divide-slate-100">
                         {currentRows.map((row, index) => (
                           <tr key={String(row.id || index)} className="transition hover:bg-slate-50/70">
                             {columns[activeView].map(([label, key]) => (
                               <td key={label} className="px-5 py-3.5 text-xs text-slate-700">{formatValue(row[key])}</td>
                             ))}
+                            {role === "teacher" && activeView === "classes" ? (
+                              <td className="px-5 py-3.5">
+                                <button onClick={() => openAttendance(row)} className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100">
+                                  Take attendance
+                                </button>
+                              </td>
+                            ) : null}
                           </tr>
                         ))}
                       </tbody>
@@ -768,10 +1015,16 @@ export default function DashboardPage() {
 
       {createKind ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) setCreateKind(null); }}>
-          <form onSubmit={submitCreate} className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="create-record-title"
+            onSubmit={submitCreate}
+            className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-4 shadow-2xl sm:p-6"
+          >
             <div className="flex items-start justify-between gap-4">
-              <div><p className="text-lg font-bold text-slate-900">{createLabel[createKind]}</p><p className="mt-1 text-xs text-slate-500">This record will be saved to {home?.school_name}.</p></div>
-              <button type="button" aria-label="Close dialog" onClick={() => setCreateKind(null)} className="rounded-lg px-2 py-1 text-xl leading-none text-slate-400 hover:bg-slate-100 hover:text-slate-700">×</button>
+              <div><p id="create-record-title" className="text-lg font-bold text-slate-900">{createLabel[createKind]}</p><p className="mt-1 text-xs text-slate-500">This record will be saved to {home?.school_name}.</p></div>
+              <button type="button" aria-label="Close dialog" onClick={() => setCreateKind(null)} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-xl leading-none text-slate-400 hover:bg-slate-100 hover:text-slate-700">×</button>
             </div>
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
               {createKind === "students" ? (
@@ -800,11 +1053,60 @@ export default function DashboardPage() {
               )}
             </div>
             {createError ? <p role="alert" className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{createError}</p> : null}
-            <div className="mt-6 flex justify-end gap-2">
-              <button type="button" onClick={() => setCreateKind(null)} className="h-10 rounded-lg px-4 text-sm font-semibold text-slate-600 hover:bg-slate-100">Cancel</button>
-              <button disabled={saving} className="h-10 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60">{saving ? "Saving…" : "Save record"}</button>
+            <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button type="button" onClick={() => setCreateKind(null)} className="h-11 rounded-lg px-4 text-sm font-semibold text-slate-600 hover:bg-slate-100 sm:h-10">Cancel</button>
+              <button disabled={saving} className="h-11 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60 sm:h-10">{saving ? "Saving…" : "Save record"}</button>
             </div>
           </form>
+        </div>
+      ) : null}
+
+      {attendanceAssignment ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm">
+          <section role="dialog" aria-modal="true" aria-labelledby="attendance-title" className="max-h-[90vh] w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl">
+            <header className="flex items-start justify-between gap-4 border-b border-slate-100 p-5">
+              <div>
+                <h2 id="attendance-title" className="text-lg font-bold text-slate-900">Take class attendance</h2>
+                <p className="mt-1 text-xs text-slate-500">Choose each student&apos;s attendance status for today.</p>
+              </div>
+              <button type="button" aria-label="Close dialog" onClick={() => setAttendanceAssignment(null)} className="rounded-lg px-2 py-1 text-xl leading-none text-slate-400 hover:bg-slate-100">×</button>
+            </header>
+            {attendanceError ? <p role="alert" className="mx-5 mt-4 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{attendanceError}</p> : null}
+            <div className="max-h-[58vh] overflow-y-auto p-5">
+              {attendanceLoading ? (
+                <p className="py-8 text-center text-sm text-slate-500">Loading class roster…</p>
+              ) : attendanceRoster.length === 0 ? (
+                <p className="py-8 text-center text-sm text-slate-500">No enrolled students were found in this class.</p>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {attendanceRoster.map((student) => (
+                    <label key={String(student.id)} className="flex items-center justify-between gap-4 py-3">
+                      <span className="text-sm font-medium text-slate-800">
+                        {[student.first_name, student.last_name].map((value) => String(value ?? "")).filter(Boolean).join(" ") || formatValue(student.admission_number)}
+                        <span className="ml-2 text-xs text-slate-400">{formatValue(student.admission_number)}</span>
+                      </span>
+                      <select
+                        value={attendanceStatus[String(student.id)] || "present"}
+                        onChange={(event) => setAttendanceStatus((current) => ({ ...current, [String(student.id)]: event.target.value }))}
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-2 text-xs outline-none focus:border-blue-400"
+                      >
+                        <option value="present">Present</option>
+                        <option value="absent">Absent</option>
+                        <option value="late">Late</option>
+                        <option value="excused">Excused</option>
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+            <footer className="flex justify-end gap-2 border-t border-slate-100 p-5">
+              <button type="button" onClick={() => setAttendanceAssignment(null)} className="h-10 rounded-lg px-4 text-sm font-semibold text-slate-600 hover:bg-slate-100">Cancel</button>
+              <button type="button" onClick={saveAttendance} disabled={attendanceLoading || attendanceRoster.length === 0 || attendanceSaving} className="h-10 rounded-lg bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
+                {attendanceSaving ? "Saving…" : attendanceSessionId ? "Retry saving records" : "Save attendance"}
+              </button>
+            </footer>
+          </section>
         </div>
       ) : null}
     </div>

@@ -1,6 +1,6 @@
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -50,6 +50,7 @@ router = APIRouter(prefix="/school/auth", tags=["school-auth"])
 def login(
     payload: SchoolLoginRequest,
     request: Request,
+    response: Response,
     db: Session = Depends(get_db),
 ):
     school_login_limiter.check(client_key(request))
@@ -64,7 +65,7 @@ def login(
     except SchoolIdentityError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=str(exc),
+            detail="Invalid credentials",
         ) from exc
 
     try:
@@ -88,7 +89,7 @@ def login(
         )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=str(exc),
+            detail="Invalid credentials",
         ) from exc
 
     session_id = uuid4()
@@ -118,6 +119,15 @@ def login(
         reason=None,
         ip_address=ip_address,
         user_agent=user_agent,
+    )
+    response.set_cookie(
+        "sms_school_token",
+        token,
+        httponly=True,
+        secure=settings.app_env == "production",
+        samesite="strict",
+        max_age=expires_in_minutes * 60,
+        path="/",
     )
     return SchoolTokenResponse(
         access_token=token,
@@ -189,9 +199,11 @@ def password_reset_confirm(
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(
     request: Request,
+    response: Response,
     context=Depends(get_current_school_user),
     db: Session = Depends(get_db),
 ):
+    response.delete_cookie("sms_school_token", path="/")
     user, tenant_id, _ = context
     if not revoke_school_session(
         db,

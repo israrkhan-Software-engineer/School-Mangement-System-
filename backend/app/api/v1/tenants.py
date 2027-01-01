@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -29,6 +29,7 @@ from app.services.school_identity import (
     SchoolIdentityError,
     bootstrap_school_admin,
 )
+from app.security.rate_limit import client_key, registration_limiter
 
 
 router = APIRouter(prefix="/platform", tags=["platform-tenants"])
@@ -45,8 +46,10 @@ def _bad_request(exc: TenantServiceError) -> HTTPException:
 )
 def submit_application(
     payload: TenantApplicationCreate,
+    request: Request,
     db: Session = Depends(get_db),
 ):
+    registration_limiter.check(client_key(request))
     try:
         return create_application(
             db,

@@ -89,6 +89,10 @@ def upsert_school_profile(
     currency: str,
 ) -> SchoolProfile:
     _validate_timezone(timezone)
+    if logo_url:
+        logo_url = logo_url.strip()
+        if not logo_url.lower().startswith(("http://", "https://")):
+            raise SchoolConfigurationError("logo_url must use HTTP or HTTPS")
     profile = db.scalar(
         select(SchoolProfile).where(SchoolProfile.tenant_id == tenant_id)
     )

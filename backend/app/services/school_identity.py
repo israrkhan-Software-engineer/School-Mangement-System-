@@ -3,7 +3,7 @@ from hashlib import sha256
 from secrets import token_urlsafe
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.school_identity import (
@@ -21,7 +21,8 @@ from app.models.school_identity import (
 from app.config import settings
 from app.database import set_tenant_context
 from app.models.tenant import Tenant, TenantStatus
-from app.security.passwords import hash_password, verify_password
+from app.models.superadmin import TenantSubscription, SubscriptionPlan
+from app.security.passwords import hash_password, verify_password_status
 
 
 class SchoolIdentityError(Exception):
@@ -88,8 +89,12 @@ def authenticate_school_user(
     tenant, user = _tenant_for_login(db, tenant_slug=tenant_slug, email=email)
     if user is None or user.status != SchoolUserStatus.ACTIVE:
         raise SchoolIdentityError("Invalid credentials")
-    if not verify_password(password, user.password_hash):
+    valid, needs_rehash = verify_password_status(password, user.password_hash)
+    if not valid:
         raise SchoolIdentityError("Invalid credentials")
+    if needs_rehash:
+        user.password_hash = hash_password(password)
+        db.commit()
 
     assignments = db.scalars(
         select(SchoolRole)
@@ -257,8 +262,20 @@ def has_permission(
     *,
     tenant_id: UUID,
     role_id: UUID,
+    user_id: UUID | None = None,
     permission_code: str,
 ) -> bool:
+    if user_id is not None:
+        from app.models.school_identity import SchoolUserRole
+        assignment = db.scalar(
+            select(SchoolUserRole).where(
+                SchoolUserRole.tenant_id == tenant_id,
+                SchoolUserRole.user_id == user_id,
+                SchoolUserRole.role_id == role_id,
+            )
+        )
+        if assignment is None:
+            return False
     permission = db.scalar(
         select(SchoolPermission)
         .join(
@@ -441,6 +458,20 @@ def create_school_user(
     password: str,
     role_code: str,
 ) -> SchoolUser:
+    subscription = db.scalar(
+        select(TenantSubscription).where(TenantSubscription.tenant_id == tenant_id)
+    )
+    if subscription is not None:
+        plan = db.get(SubscriptionPlan, subscription.plan_id)
+        if plan is not None and plan.user_limit > 0:
+            active_count = db.scalar(
+                select(func.count(SchoolUser.id)).where(
+                    SchoolUser.tenant_id == tenant_id,
+                    SchoolUser.status == SchoolUserStatus.ACTIVE,
+                )
+            )
+            if active_count is not None and active_count >= plan.user_limit:
+                raise SchoolIdentityError("Tenant user limit has been reached")
     existing = db.scalar(
         select(SchoolUser).where(
             SchoolUser.tenant_id == tenant_id,
@@ -537,6 +568,7 @@ def assign_permission(
     tenant_id: UUID,
     role_id: UUID,
     permission_id: UUID,
+    actor_role_id: UUID | None = None,
 ) -> SchoolRolePermission:
     role = db.get(SchoolRole, role_id)
     permission = db.get(SchoolPermission, permission_id)
@@ -547,6 +579,20 @@ def assign_permission(
         or permission.tenant_id != tenant_id
     ):
         raise SchoolIdentityError("Role or permission not found")
+    if actor_role_id is not None:
+        delegated = db.scalar(
+            select(SchoolRolePermission).join(
+                SchoolPermission,
+                SchoolPermission.id == SchoolRolePermission.permission_id,
+            ).where(
+                SchoolRolePermission.tenant_id == tenant_id,
+                SchoolRolePermission.role_id == actor_role_id,
+                SchoolPermission.tenant_id == tenant_id,
+                SchoolPermission.id == permission.id,
+            )
+        )
+        if delegated is None:
+            raise SchoolIdentityError("Permission delegation is not allowed")
     existing = db.scalar(
         select(SchoolRolePermission).where(
             SchoolRolePermission.tenant_id == tenant_id,
@@ -573,6 +619,7 @@ def assign_user_role(
     tenant_id: UUID,
     user_id: UUID,
     role_id: UUID,
+    actor_role_id: UUID | None = None,
 ) -> SchoolUserRole:
     user = db.get(SchoolUser, user_id)
     role = db.get(SchoolRole, role_id)
@@ -583,6 +630,33 @@ def assign_user_role(
         or role.tenant_id != tenant_id
     ):
         raise SchoolIdentityError("User or role not found")
+    if actor_role_id is not None:
+        actor_permission_ids = set(db.scalars(
+            select(SchoolPermission.id)
+            .join(
+                SchoolRolePermission,
+                SchoolRolePermission.permission_id == SchoolPermission.id,
+            )
+            .where(
+                SchoolPermission.tenant_id == tenant_id,
+                SchoolRolePermission.tenant_id == tenant_id,
+                SchoolRolePermission.role_id == actor_role_id,
+            )
+        ).all())
+        target_permission_ids = set(db.scalars(
+            select(SchoolPermission.id)
+            .join(
+                SchoolRolePermission,
+                SchoolRolePermission.permission_id == SchoolPermission.id,
+            )
+            .where(
+                SchoolPermission.tenant_id == tenant_id,
+                SchoolRolePermission.tenant_id == tenant_id,
+                SchoolRolePermission.role_id == role_id,
+            )
+        ).all())
+        if not target_permission_ids.issubset(actor_permission_ids):
+            raise SchoolIdentityError("Role delegation exceeds assigned permissions")
     existing = db.scalar(
         select(SchoolUserRole).where(
             SchoolUserRole.tenant_id == tenant_id,

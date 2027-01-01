@@ -57,6 +57,10 @@ class SchoolUserRoleAssign(BaseModel):
     role_id: UUID
 
 
+class SchoolUserStatusWrite(BaseModel):
+    status: str = Field(pattern=r"^(pending|active|suspended|deactivated)$")
+
+
 class SchoolRoleSwitchRequest(BaseModel):
     role_code: str = Field(min_length=2, max_length=100)
 

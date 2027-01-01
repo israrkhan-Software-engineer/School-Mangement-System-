@@ -184,3 +184,13 @@ Backend implementation slices exist across Phases 1 through 9. This does not mea
 
 Backend routes, models, and services exist for the listed module families through Phase 9. The current web/mobile applications are partial client shells with selected workflows, and module-level SRS acceptance tests and production integrations remain incomplete. See `SRS_TRACEABILITY.md` for the initial requirement mapping.
 
+## Phase 5 deployment foundations
+
+- API and worker database traffic can be pooled through PgBouncer in Docker deployments.
+- Redis cache access is optional and fail-open for read-heavy, low-risk views.
+- Docker services include restart policies and health checks for database, Redis, API and Nginx.
+- Production high availability requires multiple API replicas, managed PostgreSQL/Redis, shared object storage and centralized observability.
+- OpenAPI export and typed API client foundations align web/mobile contract usage.
+- CI includes Python and frontend tests, SAST, dependency/SCA scanning and baseline DAST.
+- Expo/EAS release profiles are prepared, but credentials and store publication remain external approval tasks.
+

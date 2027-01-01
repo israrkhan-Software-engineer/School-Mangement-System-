@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.models.auth import LoginOutcome, PlatformLoginHistory, PlatformSession
 from app.models.platform import PlatformUser, PlatformUserStatus
-from app.security.passwords import verify_password
+from app.security.passwords import verify_password_status
 
 
 def record_login_attempt(
@@ -74,8 +74,13 @@ def authenticate_platform_user(
     user = db.scalar(select(PlatformUser).where(PlatformUser.email == email.lower()))
     if user is None or user.status != PlatformUserStatus.ACTIVE:
         return None
-    if not verify_password(password, user.password_hash):
+    valid, needs_rehash = verify_password_status(password, user.password_hash)
+    if not valid:
         return None
+    if needs_rehash:
+        from app.security.passwords import hash_password
+        user.password_hash = hash_password(password)
+        db.commit()
     return user
 
 

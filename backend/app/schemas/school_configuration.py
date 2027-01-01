@@ -2,7 +2,7 @@ from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.models.school_configuration import (
     AcademicTermStatus,
@@ -24,6 +24,18 @@ class SchoolProfileUpdate(BaseModel):
         max_length=3,
         pattern=r"^[A-Za-z]{3}$",
     )
+
+    @field_validator("logo_url")
+    @classmethod
+    def validate_logo_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            return None
+        if not value.lower().startswith(("http://", "https://")):
+            raise ValueError("logo_url must use HTTP or HTTPS")
+        return value
 
 
 class SchoolProfileRead(BaseModel):

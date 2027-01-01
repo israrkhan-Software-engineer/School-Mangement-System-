@@ -79,7 +79,6 @@ def revoke_support_access(
     if (
         grant is None
         or grant.tenant_id != tenant_id
-        or grant.platform_user_id != actor.id
     ):
         raise SupportAccessError("Support access grant not found")
     if grant.revoked_at is not None:

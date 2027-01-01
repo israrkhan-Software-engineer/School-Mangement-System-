@@ -1,7 +1,8 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from secrets import token_urlsafe
-from smtplib import SMTP, SMTPException
+from smtplib import SMTP, SMTP_SSL, SMTPException
+from urllib.parse import urlencode
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -81,11 +82,14 @@ def confirm_password_reset(
     return True
 
 
-def send_password_reset_email(email: str, raw_token: str) -> None:
+def send_password_reset_email(email: str, raw_token: str, tenant_slug: str | None = None) -> None:
     if settings.smtp_host is None:
         raise PasswordResetError("Password reset email delivery is not configured")
 
-    reset_url = f"{settings.password_reset_url}?token={raw_token}"
+    reset_params = {"token": raw_token}
+    if tenant_slug:
+        reset_params["tenant"] = tenant_slug
+    reset_url = f"{settings.password_reset_url}?{urlencode(reset_params)}"
     message = (
         f"From: {settings.smtp_sender}\r\n"
         f"To: {email}\r\n"
@@ -98,8 +102,9 @@ def send_password_reset_email(email: str, raw_token: str) -> None:
     )
 
     try:
-        with SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
-            if settings.smtp_use_tls:
+        smtp_client = SMTP_SSL if settings.smtp_use_ssl else SMTP
+        with smtp_client(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
+            if settings.smtp_use_tls and not settings.smtp_use_ssl:
                 smtp.starttls()
             if settings.smtp_username:
                 smtp.login(

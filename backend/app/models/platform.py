@@ -35,8 +35,12 @@ class PlatformUser(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         default=PlatformUserStatus.ACTIVE,
         nullable=False,
     )
-    mfa_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    mfa_secret: Mapped[str | None] = mapped_column(String(255), nullable=True)
     mfa_enabled: Mapped[bool] = mapped_column(default=False, nullable=False)
+    mfa_used_code_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    mfa_used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     email_verified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

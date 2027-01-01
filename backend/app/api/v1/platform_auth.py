@@ -1,7 +1,8 @@
 from uuid import UUID, uuid4
+from datetime import datetime, timezone
 
 import pyotp
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -13,6 +14,7 @@ from app.models.auth import LoginOutcome, PlatformSession
 from app.schemas.auth import (
     MFASetupResponse,
     MFAVerifyRequest,
+    MFASetupRequest,
     PlatformLoginRequest,
     PasswordResetConfirm,
     PasswordResetRequest,
@@ -21,6 +23,8 @@ from app.schemas.auth import (
 )
 from app.security.rate_limit import client_key, login_limiter, reset_limiter
 from app.security.tokens import create_platform_access_token
+from app.security.passwords import verify_password
+from app.security.mfa import decrypt_secret, encrypt_secret, totp_code_hash
 from app.services.auth import (
     authenticate_platform_user,
     create_platform_session,
@@ -43,6 +47,7 @@ router = APIRouter(prefix="/platform/auth", tags=["platform-auth"])
 def login(
     payload: PlatformLoginRequest,
     request: Request,
+    response: Response,
     db: Session = Depends(get_db),
 ):
     login_limiter.check(client_key(request))
@@ -81,7 +86,13 @@ def login(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="MFA code required",
             )
-        if not pyotp.TOTP(user.mfa_secret).verify(payload.totp_code):
+        try:
+            secret = decrypt_secret(user.mfa_secret)
+        except (AttributeError, ValueError):
+            secret = None
+        if secret is None or not pyotp.TOTP(secret).verify(
+            payload.totp_code, valid_window=0
+        ):
             record_login_attempt(
                 db,
                 email=payload.email,
@@ -96,6 +107,19 @@ def login(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid MFA code",
             )
+        code_hash = totp_code_hash(payload.totp_code)
+        if (
+            user.mfa_used_code_hash == code_hash
+            and user.mfa_used_at is not None
+            and user.mfa_used_at.tzinfo is not None
+            and (datetime.now(timezone.utc) - user.mfa_used_at).total_seconds() < 30
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="MFA code replay detected",
+            )
+        user.mfa_used_code_hash = code_hash
+        user.mfa_used_at = datetime.now(timezone.utc)
     session_id = uuid4()
     jti = str(uuid4())
     token, expires_in_minutes, expires_at = create_platform_access_token(
@@ -117,6 +141,15 @@ def login(
         ip_address=ip_address,
         user_agent=user_agent,
         mfa_required=user.mfa_enabled,
+    )
+    response.set_cookie(
+        "sms_platform_token",
+        token,
+        httponly=True,
+        secure=settings.app_env == "production",
+        samesite="strict",
+        max_age=expires_in_minutes * 60,
+        path="/",
     )
     return PlatformTokenResponse(
         access_token=token,
@@ -170,9 +203,11 @@ def password_reset_confirm(
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(
     request: Request,
+    response: Response,
     user: PlatformUser = Depends(get_current_platform_user),
     db: Session = Depends(get_db),
 ):
+    response.delete_cookie("sms_platform_token", path="/")
     session_id = request.state.platform_session_id
     if not revoke_platform_session(
         db, session_id=session_id, user_id=user.id
@@ -213,12 +248,20 @@ def revoke_session(
 
 @router.post("/mfa/setup", response_model=MFASetupResponse)
 def setup_mfa(
+    payload: MFASetupRequest,
     user: PlatformUser = Depends(get_current_platform_user),
     db: Session = Depends(get_db),
 ):
+    if not verify_password(payload.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Re-authentication required",
+        )
     secret = pyotp.random_base32()
-    user.mfa_secret = secret
+    user.mfa_secret = encrypt_secret(secret)
     user.mfa_enabled = False
+    user.mfa_used_code_hash = None
+    user.mfa_used_at = None
     db.commit()
     uri = pyotp.TOTP(secret).provisioning_uri(
         name=user.email,
@@ -233,9 +276,13 @@ def verify_mfa(
     user: PlatformUser = Depends(get_current_platform_user),
     db: Session = Depends(get_db),
 ):
-    if user.mfa_secret is None or not pyotp.TOTP(user.mfa_secret).verify(
-        payload.totp_code
-    ):
+    if user.mfa_secret is None:
+        raise HTTPException(status_code=400, detail="Invalid MFA code")
+    try:
+        secret = decrypt_secret(user.mfa_secret)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid MFA code")
+    if not pyotp.TOTP(secret).verify(payload.totp_code, valid_window=0):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid MFA code",
